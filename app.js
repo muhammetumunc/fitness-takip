@@ -47,7 +47,7 @@ function parseNum(s) {
 /* ---------- Veri ---------- */
 
 function sanitize(d) {
-  const out = { weights: {}, workouts: [], cardio: [] };
+  const out = { weights: {}, workouts: [], cardio: [], water: {}, foods: [], recipes: [] };
   if (!d || typeof d !== 'object') return out;
   const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -71,6 +71,34 @@ function sanitize(d) {
       out.cardio.push({
         id: String(x.id || uid()), date: x.date, type: name(x.type),
         minutes: x.minutes, level: num(x.level) ? x.level : null,
+      });
+    }
+  }
+  if (d.water && typeof d.water === 'object' && !Array.isArray(d.water)) {
+    for (const [k, v] of Object.entries(d.water)) if (isDate(k) && num(v) && v > 0) out.water[k] = Math.round(v);
+  }
+  if (Array.isArray(d.foods)) {
+    for (const x of d.foods) {
+      if (!x || !isDate(x.date) || !name(x.name) || !num(x.kcal) || x.kcal < 0) continue;
+      out.foods.push({
+        id: String(x.id || uid()), date: x.date, name: name(x.name), kcal: x.kcal,
+        protein: num(x.protein) ? x.protein : null,
+        recipeId: typeof x.recipeId === 'string' ? x.recipeId : null,
+        portions: num(x.portions) ? x.portions : null,
+      });
+    }
+  }
+  if (Array.isArray(d.recipes)) {
+    for (const x of d.recipes) {
+      if (!x || !name(x.name) || !num(x.kcal) || !num(x.portions) || x.portions <= 0) continue;
+      const items = (Array.isArray(x.items) ? x.items : []).filter((i) => i && typeof i === 'object').map((i) => ({
+        ing: typeof i.ing === 'string' ? i.ing.slice(0, 40) : '', name: name(i.name),
+        qty: num(i.qty) ? i.qty : null, unit: typeof i.unit === 'string' ? i.unit.slice(0, 8) : 'g',
+        kcal: num(i.kcal) ? i.kcal : 0, protein: num(i.protein) ? i.protein : 0,
+      }));
+      out.recipes.push({
+        id: String(x.id || uid()), name: name(x.name), portions: x.portions,
+        kcal: x.kcal, protein: num(x.protein) ? x.protein : 0, items,
       });
     }
   }
@@ -199,11 +227,13 @@ function render() {
     else b.removeAttribute('aria-current');
   });
   if (state.tab === 'gunluk') renderDay();
+  else if (state.tab === 'beslenme') renderNutrition();
   else if (state.tab === 'ilerleme') renderProgress();
   else renderBackup();
 }
 
-function renderDay() {
+/* Günlük ve Beslenme sekmelerinin ortak başlığı: tarih, gün gezinme ve 7 günlük şerit. */
+function renderDateHeader() {
   const d = state.date;
   const t = today();
   const dt = parseISO(d);
@@ -213,13 +243,15 @@ function renderDay() {
   /* Gün şeridi: seçili günün çevresindeki 7 gün (bugünden ileri gitmez), kayıt olan günlerde nokta. */
   const stripEnd = addDays(d, 3) < t ? addDays(d, 3) : t;
   const stripStart = addDays(stripEnd, -6);
-  const marked = new Set([...Object.keys(db.weights), ...db.workouts.map((x) => x.date), ...db.cardio.map((x) => x.date)]);
+  const marked = new Set([
+    ...Object.keys(db.weights), ...db.workouts.map((x) => x.date), ...db.cardio.map((x) => x.date), ...db.foods.map((x) => x.date),
+  ]);
   let week = '';
   for (let i = 0; i < 7; i++) {
     const day = addDays(stripStart, i);
     const label = parseISO(day).toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' })
       + (marked.has(day) ? ', kayıt var' : '');
-    week += `<button type="button" class="day${day === d ? ' sel' : ''}${day === t ? ' now' : ''}" data-action="goto-day" data-date="${day}"
+    week += `<button type="button" class="day${day === d ? ' sel' : ''}${day === t ? ' now' : ''}" data-action="pick-day" data-date="${day}"
       aria-label="${esc(label)}"${day === d ? ' aria-current="date"' : ''}>
       <span class="wd">${WEEKDAYS[(parseISO(day).getDay() + 6) % 7]}</span><span class="dn">${parseISO(day).getDate()}</span><span class="dot${marked.has(day) ? ' on' : ''}"></span></button>`;
   }
@@ -242,6 +274,11 @@ function renderDay() {
       </div>
     </div>
     <div class="week">${week}</div>`;
+}
+
+function renderDay() {
+  renderDateHeader();
+  const d = state.date;
 
   /* Kilo */
   const w = db.weights[d];
@@ -526,7 +563,8 @@ function drawChart() {
 function renderBackup() {
   $('#header').innerHTML = '<h1>Yedek</h1>';
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  const counts = (d) => `${Object.keys(d.weights).length} tartı, ${d.workouts.length} hareket kaydı, ${d.cardio.length} kardiyo kaydı`;
+  const counts = (d) => `${Object.keys(d.weights).length} tartı, ${d.workouts.length} hareket kaydı, ${d.cardio.length} kardiyo kaydı, `
+    + `${d.foods.length} yemek kaydı, ${d.recipes.length} tarif, ${Object.keys(d.water).length} günlük su kaydı`;
   const imp = state.pendingImport;
 
   $('#view').innerHTML = `
@@ -555,7 +593,7 @@ function renderBackup() {
     </section>`}
     <section class="card" aria-labelledby="h-y3">
       <div class="card-h"><h2 id="h-y3">Sıfırla</h2></div>
-      <p class="note" style="margin-top:0">Tüm tartı, hareket ve kardiyo kayıtları kalıcı olarak silinir.</p>
+      <p class="note" style="margin-top:0">Tüm kayıtların ve yemek tariflerin kalıcı olarak silinir.</p>
       <button type="button" class="btn danger block" data-action="wipe" style="margin-top:10px">Tüm verileri sil</button>
     </section>`;
 }
@@ -582,7 +620,9 @@ async function readImport(file) {
   try {
     const raw = JSON.parse(await file.text());
     const data = sanitize(raw && raw.data ? raw.data : raw);
-    if (!Object.keys(data.weights).length && !data.workouts.length && !data.cardio.length) {
+    const empty = !Object.keys(data.weights).length && !data.workouts.length && !data.cardio.length
+      && !data.foods.length && !data.recipes.length && !Object.keys(data.water).length;
+    if (empty) {
       state.backupMsg = { error: true, text: 'Bu dosyada yüklenebilecek kayıt bulunamadı.' };
     } else {
       state.pendingImport = data;
@@ -911,6 +951,7 @@ const actions = {
   'prev-day': () => { state.date = addDays(state.date, -1); render(); },
   'next-day': () => { if (state.date < today()) { state.date = addDays(state.date, 1); render(); } },
   'today': () => { state.date = today(); render(); },
+  'pick-day': (b) => { state.date = b.dataset.date; render(); },
   'goto-day': (b) => { state.date = b.dataset.date; state.tab = 'gunluk'; render(); window.scrollTo(0, 0); },
   'edit-weight': () => openSheet('weight'),
   'add-workout': () => openSheet('workout'),
@@ -921,8 +962,13 @@ const actions = {
   'edit-workout': (b) => openSheet('workout', null, b.dataset.name),
   'add-cardio': () => openSheet('cardio'),
   'edit-cardio': (b) => openSheet('cardio', b.dataset.id),
-  'sheet-cancel': closeSheet,
-  'sheet-delete': (b) => { if (armed(b, 'Silmek için tekrar dokun')) deleteFromSheet(); },
+  'sheet-cancel': () => { if (sheetCtx && sheetCtx.kind === 'recipe') openFoodSheet(sheetCtx.backId); else closeSheet(); },
+  'sheet-delete': (b) => {
+    if (!armed(b, 'Silmek için tekrar dokun')) return;
+    if (sheetCtx.kind === 'food' || sheetCtx.kind === 'recipe') deleteNutrition();
+    else deleteFromSheet();
+  },
+  ...nutritionActions,
   'fill': (b) => fillName(b.dataset.name),
   'range': (b) => { state.range = b.dataset.range; render(); },
   'export': exportData,
@@ -962,6 +1008,7 @@ document.addEventListener('submit', (e) => {
   if (!form) return;
   e.preventDefault();
   if (form.dataset.form === 'sheet') { submitSheet(form); return; }
+  if (form.dataset.form === 'nsheet') { submitNutrition(); return; }
   const err = $('#w-inline-err');
   const input = form.elements.kg;
   const kg = checkWeight(input.value);
@@ -974,12 +1021,14 @@ document.addEventListener('submit', (e) => {
 
 document.addEventListener('input', (e) => {
   if (!sheetCtx) return;
+  if (sheetCtx.kind === 'food' || sheetCtx.kind === 'recipe') { nutritionInput(e); return; }
   if (e.target.id === 'f-name') { updateChips(); updateHint(); }
   else if (sheetCtx.kind === 'workout') sheetCtx.dirty = true;
 });
 
 document.addEventListener('change', (e) => {
   const el = e.target;
+  if (sheetCtx && (sheetCtx.kind === 'food' || sheetCtx.kind === 'recipe')) { nutritionInput(e); return; }
   if (el.id === 'datepick' && /^\d{4}-\d{2}-\d{2}$/.test(el.value)) { state.date = el.value; render(); }
   else if (el.id === 'ex-sel') { state.exercise = el.value; render(); }
   else if (el.id === 'import-file' && el.files[0]) readImport(el.files[0]);

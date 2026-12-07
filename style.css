@@ -269,6 +269,32 @@ button.ex { align-items: center; }
 .chev { flex: none; width: 8px; height: 14px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0.6; }
 .ex:active, .row:active { opacity: 0.6; }
 
+/* ---------- Beslenme ---------- */
+
+.kcal { flex: none; font: 700 16px var(--round); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.water { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.water .mini { width: 44px; height: 44px; }
+
+.recipe-row { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--line); }
+.recipe-row:first-child { border-top: 0; }
+.recipe-row .ex { flex: 1; min-width: 0; border-top: 0; }
+.recipe-row .ex[aria-pressed="true"] .badge { background: var(--sel-bg); color: var(--sel-ink); }
+
+.stepper { display: grid; grid-template-columns: 48px 1fr 48px; align-items: center; gap: 8px; }
+.stepper input { text-align: center; font-weight: 700; }
+.stepper .mini { width: 48px; height: 48px; }
+
+.ing { padding: 12px 0; border-top: 1px solid var(--line); }
+.ing:first-child { border-top: 0; padding-top: 0; }
+.ing-top { display: grid; grid-template-columns: 1fr 40px; align-items: center; gap: 8px; }
+.ing-top .mini { width: 40px; height: 40px; }
+.ing-bot { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 8px; margin-top: 8px; }
+.ing-bot.custom { grid-template-columns: 1.6fr 1fr; }
+.ing-bot select { font-weight: 400; }
+.ing-kcal:empty { display: none; }
+.ing-kcal { grid-column: 1 / -1; text-align: right; color: var(--muted); font: 700 14px var(--round); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
 /* ---------- Geçmiş listeleri ---------- */
 
 .row {
@@ -326,7 +352,7 @@ details .list { margin-top: 4px; }
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
 }
 #tabbar button {
-  width: 84px; height: 52px; border: 0; border-radius: 24px;
+  width: 76px; height: 52px; border: 0; border-radius: 24px;
   background: none; color: var(--bar-ink);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   font-size: 11px; font-weight: 700;

@@ -1,7 +1,7 @@
 /* Çevrimdışı kullanım: önce önbellekten göster, arka planda güncelle. */
-const CACHE = 'fitness-takip-v1';
+const CACHE = 'fitness-takip-v2';
 const CORE = [
-  './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
+  './', 'index.html', 'style.css', 'nutrition.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
