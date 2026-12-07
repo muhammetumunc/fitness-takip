@@ -120,6 +120,9 @@ function save() {
 
 let db = load();
 let lastToday = today();
+/* Her yayında artırılır; Yedek sekmesinin altında görünür. */
+const APP_VERSION = '6';
+
 const state = { tab: 'gunluk', date: today(), range: '30', exercise: null, backupMsg: null, pendingImport: null };
 let sheetCtx = null;
 
@@ -595,7 +598,8 @@ function renderBackup() {
       <div class="card-h"><h2 id="h-y3">Sıfırla</h2></div>
       <p class="note" style="margin-top:0">Tüm kayıtların ve yemek tariflerin kalıcı olarak silinir.</p>
       <button type="button" class="btn danger block" data-action="wipe" style="margin-top:10px">Tüm verileri sil</button>
-    </section>`;
+    </section>
+    <p class="note version">Sürüm ${APP_VERSION}</p>`;
 }
 
 async function exportData() {
@@ -1051,10 +1055,59 @@ document.addEventListener('visibilitychange', () => {
     lastToday = t;
     if (!sheetCtx) render();
   }
+  checkForUpdate();
 });
+
+/* ---------- Güncelleme ----------
+   Uygulama arka plandan her döndüğünde sitedeki dosyaların değişip değişmediğine bakar;
+   değiştiyse (ve açık form yoksa) sayfayı yenileyip yeni sürümü yükler. */
+
+const APP_FILES = ['index.html', 'app.js', 'nutrition.js', 'style.css'];
+const RESUME_KEY = 'fitness-takip-resume';
+let loadedSig = null;
+let lastUpdateCheck = 0;
+
+async function assetSignature() {
+  const tags = await Promise.all(APP_FILES.map(async (f) => {
+    const res = await fetch(f, { method: 'HEAD', cache: 'no-store' });
+    if (!res.ok) throw new Error(f);
+    return res.headers.get('etag') || res.headers.get('last-modified') || '';
+  }));
+  return tags.join('|');
+}
+
+async function checkForUpdate() {
+  if (sheetCtx || Date.now() - lastUpdateCheck < 10000) return;
+  lastUpdateCheck = Date.now();
+  let sig;
+  try { sig = await assetSignature(); } catch { return; /* çevrimdışı */ }
+  if (!loadedSig) { loadedSig = sig; return; }
+  if (sig === loadedSig || sheetCtx) return;
+  let resume = {};
+  try { resume = JSON.parse(sessionStorage.getItem(RESUME_KEY)) || {}; } catch { /* yok say */ }
+  if (Date.now() - (resume.at || 0) < 60000) return; /* art arda yenileme döngüsüne girmesin */
+  try {
+    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ at: Date.now(), tab: state.tab, date: state.date }));
+  } catch { /* yok say */ }
+  location.reload();
+}
+
+/* Otomatik yenilemeden sonra kalınan sekmeye ve güne dön. */
+function restoreAfterReload() {
+  try {
+    const r = JSON.parse(sessionStorage.getItem(RESUME_KEY));
+    if (!r || !r.tab) return;
+    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ at: r.at })); /* yalnızca bir kez uygulanır */
+    if (Date.now() - r.at > 15000) return;
+    if (['gunluk', 'beslenme', 'ilerleme', 'yedek'].includes(r.tab)) state.tab = r.tab;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(r.date) && r.date <= today()) state.date = r.date;
+  } catch { /* yok say */ }
+}
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
 }
 
+restoreAfterReload();
 render();
+checkForUpdate();
