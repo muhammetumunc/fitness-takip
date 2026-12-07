@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fitness Takip</title>
+<meta name="description" content="Günlük kilo, antrenman ve kardiyo takibi">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Fitness">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="header"></header>
+<main id="view"></main>
+
+<nav id="tabbar" aria-label="Bölümler">
+  <button type="button" data-action="tab" data-tab="gunluk">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8.5 3v4M15.5 3v4"/></svg>
+    <span>Günlük</span>
+  </button>
+  <button type="button" data-action="tab" data-tab="ilerleme">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M5 15l4.5-5 4 3L19 6"/></svg>
+    <span>İlerleme</span>
+  </button>
+  <button type="button" data-action="tab" data-tab="yedek">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10M8 10.5l4 4 4-4M5 16v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg>
+    <span>Yedek</span>
+  </button>
+</nav>
+
+<div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>
