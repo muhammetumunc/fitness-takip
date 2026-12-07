@@ -307,17 +307,33 @@ function openRecipeSheet(id) {
   const rows = r && r.items.length
     ? r.items.map((x) => ({ ing: x.ing || CUSTOM, qty: x.qty != null ? inputNum(x.qty) : '', unit: x.unit, name: x.name, kcal: x.ing ? '' : inputNum(x.kcal) }))
     : [{ ing: '' }];
-  renderIngs(rows);
-  updateRecipeSum();
+  ingOpen = null;
+  showIngs(rows);
   if (!r) $('#f-rname').focus();
+}
+
+/* Malzeme, telefonun kendi seçim menüsü yerine uygulamanın listesinden seçilir
+   (iPhone'da menü yanlış seçeneği işaretleyebiliyordu). ingOpen: listesi açık olan satır. */
+let ingOpen = null;
+const ICON_DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+
+function ingPicker(i, current) {
+  const item = (id, name) => `<button type="button" class="pick" data-action="pick-ing" data-i="${i}" data-ing="${id}" aria-pressed="${id === current}">${name}</button>`;
+  return `<div class="ing-list">
+    <input type="text" data-f="search" autocomplete="off" placeholder="Malzeme ara" aria-label="Malzeme ara">
+    <div class="ing-scroll">
+      ${INGREDIENT_GROUPS.map(([group, list]) => `<div class="ing-group">${group}</div>${list.map(([id, name]) => item(id, name)).join('')}`).join('')}
+      <div class="ing-group">Listede yoksa</div>
+      ${item(CUSTOM, 'Kalorisini ben yazacağım')}
+    </div>
+  </div>`;
 }
 
 function renderIngs(rows) {
   $('#ings').innerHTML = rows.map((x, i) => {
     const ing = INGREDIENTS[x.ing];
-    const options = `<option value="" disabled${x.ing ? '' : ' selected'}>Malzeme seç</option>${INGREDIENT_GROUPS.map(([group, list]) => `
-      <optgroup label="${group}">${list.map(([id, name]) => `<option value="${id}"${id === x.ing ? ' selected' : ''}>${name}</option>`).join('')}</optgroup>`).join('')}
-      <option value="${CUSTOM}"${x.ing === CUSTOM ? ' selected' : ''}>Listede yok (kalorisini ben yazacağım)</option>`;
+    const open = ingOpen === i;
+    const title = ing ? ing.name : x.ing === CUSTOM ? 'Listede yok' : 'Malzeme seç';
     let bottom = '';
     if (x.ing === CUSTOM) {
       bottom = `<div class="ing-bot custom">
@@ -331,18 +347,41 @@ function renderIngs(rows) {
         <span class="ing-kcal" data-f="out"></span>
       </div>`;
     }
-    return `<div class="ing" data-i="${i}">
+    return `<div class="ing" data-i="${i}" data-ing="${esc(x.ing || '')}">
       <div class="ing-top">
-        <select data-f="ing" aria-label="${i + 1}. malzeme">${options}</select>
+        <button type="button" class="ing-pick${x.ing ? '' : ' placeholder'}" data-action="open-ing" data-i="${i}" aria-expanded="${open}" aria-label="${i + 1}. malzeme: ${esc(title)}">
+          <span>${esc(title)}</span>${ICON_DOWN}
+        </button>
         <button type="button" class="mini" data-action="remove-ing" data-i="${i}" aria-label="${i + 1}. malzemeyi sil"${rows.length < 2 ? ' disabled' : ''}>−</button>
-      </div>${bottom}</div>`;
+      </div>${open ? ingPicker(i, x.ing) : ''}${bottom}</div>`;
   }).join('');
+}
+
+function showIngs(rows, focusRow) {
+  renderIngs(rows);
+  updateRecipeSum();
+  const row = focusRow != null ? $(`#ings .ing[data-i="${focusRow}"]`) : null;
+  if (row && ingOpen === focusRow) row.scrollIntoView({ block: 'nearest' });
+  else if (row) { const field = $('.ing-bot input', row); if (field) field.focus(); }
+}
+
+function filterIngs(input) {
+  const q = norm(input.value);
+  let group = null;
+  let shown = 0;
+  const close = () => { if (group) group.hidden = !shown; };
+  for (const el of input.closest('.ing-list').querySelectorAll('.ing-scroll > *')) {
+    if (el.classList.contains('ing-group')) { close(); group = el; shown = 0; continue; }
+    el.hidden = el.dataset.ing !== CUSTOM && !norm(el.textContent).includes(q);
+    if (!el.hidden) shown += 1;
+  }
+  close();
 }
 
 function readIngs() {
   return [...document.querySelectorAll('#ings .ing')].map((row) => {
     const val = (f) => { const el = $(`[data-f="${f}"]`, row); return el ? el.value.trim() : ''; };
-    return { ing: val('ing'), qty: val('qty'), unit: val('unit'), name: val('name'), kcal: val('kcal') };
+    return { ing: row.dataset.ing, qty: val('qty'), unit: val('unit'), name: val('name'), kcal: val('kcal') };
   });
 }
 
@@ -465,15 +504,8 @@ function nutritionInput(e) {
   const el = e.target;
   if ((e.type === 'input') === (el.tagName === 'SELECT')) return;
   if (sheetCtx.kind === 'recipe') {
-    if (el.dataset.f === 'ing') {
-      const i = Number(el.closest('.ing').dataset.i);
-      const rows = readIngs();
-      rows[i].unit = INGREDIENTS[rows[i].ing] ? INGREDIENTS[rows[i].ing].def : '';
-      renderIngs(rows);
-      const next = $(`#ings .ing[data-i="${i}"] .ing-bot input`);
-      if (next) next.focus();
-    }
-    updateRecipeSum();
+    if (el.dataset.f === 'search') filterIngs(el);
+    else updateRecipeSum();
   } else if (el.id === 'f-portions') updatePortionSum();
   else if (el.id === 'f-fname') renderFoodChips();
 }
@@ -488,6 +520,15 @@ const nutritionActions = {
   'portion': (b) => stepPortion(Number(b.dataset.step)),
   'new-recipe': () => openRecipeSheet(),
   'edit-recipe': (b) => openRecipeSheet(b.dataset.id),
-  'add-ing': () => { const rows = readIngs(); rows.push({ ing: '' }); renderIngs(rows); updateRecipeSum(); },
-  'remove-ing': (b) => { const rows = readIngs(); rows.splice(Number(b.dataset.i), 1); renderIngs(rows); updateRecipeSum(); },
+  'open-ing': (b) => { const i = Number(b.dataset.i); ingOpen = ingOpen === i ? null : i; showIngs(readIngs(), ingOpen); },
+  'pick-ing': (b) => {
+    const i = Number(b.dataset.i);
+    const rows = readIngs();
+    const id = b.dataset.ing;
+    if (rows[i].ing !== id) rows[i] = { ...rows[i], ing: id, unit: INGREDIENTS[id] ? INGREDIENTS[id].def : '' };
+    ingOpen = null;
+    showIngs(rows, i);
+  },
+  'add-ing': () => { const rows = readIngs(); rows.push({ ing: '' }); ingOpen = rows.length - 1; showIngs(rows, ingOpen); },
+  'remove-ing': (b) => { const rows = readIngs(); rows.splice(Number(b.dataset.i), 1); ingOpen = null; showIngs(rows); },
 };
