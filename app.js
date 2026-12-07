@@ -27,6 +27,8 @@ const addDays = (s, n) => { const d = parseISO(s); d.setDate(d.getDate() + n); r
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const norm = (s) => String(s).trim().toLocaleLowerCase('tr-TR');
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/* Giriş alanları için: binlik ayırıcı olmadan, virgüllü ondalık. */
+const inputNum = (n) => String(n).replace('.', ',');
 const fmtNum = (n, min = 0) => Number(n).toLocaleString('tr-TR', { minimumFractionDigits: min, maximumFractionDigits: 2 });
 
 function fmtDate(s) {
@@ -122,8 +124,44 @@ function lastEntry(list, key, name, excludeId) {
   return best;
 }
 
-const workoutText = (x) =>
-  `${x.weight ? `${fmtNum(x.weight)} kg` : 'Vücut ağırlığı'} · ${fmtNum(x.sets)} set × ${fmtNum(x.reps)} tekrar`;
+/* Bir hareketin kayıt satırlarını tek tek setlere açar. */
+function expandSets(rows) {
+  const out = [];
+  for (const x of rows) for (let i = 0; i < x.sets; i++) out.push({ weight: x.weight, reps: x.reps });
+  return out;
+}
+
+const uniform = (sets) => sets.every((x) => x.weight === sets[0].weight && x.reps === sets[0].reps);
+
+/* Setler aynıysa "3 set · 60 kg × 10", farklıysa tek tek "20×6 · 20×6 · 17,5×8". */
+function setsText(sets) {
+  const one = (x) => (x.weight ? `${fmtNum(x.weight)}×${fmtNum(x.reps)}` : `${fmtNum(x.reps)} tekrar`);
+  if (!uniform(sets)) return sets.map(one).join(' · ');
+  const f = sets[0];
+  return `${sets.length} set · ${f.weight ? `${fmtNum(f.weight)} kg × ${fmtNum(f.reps)}` : `${fmtNum(f.reps)} tekrar`}`;
+}
+
+/* En ağır set ve toplam hacim (kilo × tekrar toplamı). */
+function setsSummary(sets) {
+  const loaded = sets.filter((x) => x.weight);
+  if (!loaded.length) return `Toplam ${fmtNum(sets.reduce((a, x) => a + x.reps, 0))} tekrar`;
+  const volume = `Hacim ${fmtNum(loaded.reduce((a, x) => a + x.weight * x.reps, 0))} kg`;
+  if (uniform(sets)) return volume;
+  const top = loaded.reduce((b, x) => (x.weight > b.weight || (x.weight === b.weight && x.reps > b.reps) ? x : b));
+  return `En ağır ${fmtNum(top.weight)} kg × ${fmtNum(top.reps)} · ${volume}`;
+}
+
+const sameExercise = (x, name) => norm(x.exercise) === norm(name);
+
+/* Verilen günden önceki en son antrenmanda bu hareketin setleri. */
+function previousSession(name, before) {
+  let date = null;
+  for (const x of db.workouts) {
+    if (sameExercise(x, name) && x.date < before && (!date || x.date > date)) date = x.date;
+  }
+  return date ? { date, sets: expandSets(db.workouts.filter((x) => x.date === date && sameExercise(x, name))) } : null;
+}
+
 const initials = (name) =>
   name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toLocaleUpperCase('tr-TR')).join('');
 
@@ -248,22 +286,17 @@ function renderDay() {
     groups.get(k).rows.push(x);
   }
   let workout = '';
-  let sets = 0;
+  let setCount = 0;
   for (const g of groups.values()) {
-    workout += `<li class="ex">
+    const sets = expandSets(g.rows);
+    setCount += sets.length;
+    workout += `<li><button type="button" class="ex" data-action="edit-workout" data-name="${esc(g.name)}">
       <span class="badge" aria-hidden="true">${esc(initials(g.name))}</span>
-      <div class="ex-body">
-        <div class="ex-head">
-          <span class="ex-name">${esc(g.name)}</span>
-          <button type="button" class="mini" data-action="add-workout" data-name="${esc(g.name)}" aria-label="${esc(g.name)} için kayıt ekle">+</button>
-        </div>`;
-    for (const x of g.rows) {
-      sets += x.sets;
-      workout += `<button type="button" class="set-row" data-action="edit-workout" data-id="${esc(x.id)}">
-        <span class="w">${x.weight ? `${fmtNum(x.weight)} kg` : 'Vücut ağırlığı'}</span>
-        <span class="r">${fmtNum(x.sets)} set × ${fmtNum(x.reps)} tekrar</span>${CHEV}</button>`;
-    }
-    workout += '</div></li>';
+      <span class="ex-body">
+        <span class="ex-name">${esc(g.name)}</span>
+        <span class="sets">${setsText(sets)}</span>
+        <span class="r">${setsSummary(sets)}</span>
+      </span>${CHEV}</button></li>`;
   }
 
   /* Kardiyo */
@@ -283,7 +316,7 @@ function renderDay() {
       ${kilo}
     </section>
     <section class="card" aria-labelledby="h-ant">
-      <div class="card-h"><h2 id="h-ant">Antrenman</h2>${groups.size ? `<span class="meta">${groups.size} hareket · ${fmtNum(sets)} set</span>` : ''}</div>
+      <div class="card-h"><h2 id="h-ant">Antrenman</h2>${groups.size ? `<span class="meta">${groups.size} hareket · ${fmtNum(setCount)} set</span>` : ''}</div>
       ${workout ? `<ul class="ex-list">${workout}</ul>` : '<p class="empty">Bu güne hareket eklenmedi.</p>'}
       <button type="button" class="addbtn" data-action="add-workout">+ Hareket ekle</button>
     </section>
@@ -339,16 +372,23 @@ function renderProgress() {
   }
   let exercise = '<p class="empty">Hareket ekledikçe geçmişi burada görünür.</p>';
   if (state.exercise) {
-    const rows = db.workouts.filter((x) => norm(x.exercise) === norm(state.exercise));
-    const max = Math.max(0, ...rows.map((x) => x.weight || 0));
-    const sorted = rows.map((x, i) => ({ x, i })).sort((a, b) => (a.x.date < b.x.date ? 1 : a.x.date > b.x.date ? -1 : a.i - b.i));
+    const byDate = new Map();
+    for (const x of db.workouts) {
+      if (!sameExercise(x, state.exercise)) continue;
+      if (!byDate.has(x.date)) byDate.set(x.date, []);
+      byDate.get(x.date).push(x);
+    }
+    const sessions = [...byDate.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1))
+      .map(([date, rows]) => ({ date, sets: expandSets(rows) }));
+    const max = Math.max(0, ...sessions.flatMap((x) => x.sets.map((y) => y.weight || 0)));
     exercise = `
       <label class="sr" for="ex-sel">Hareket</label>
       <select id="ex-sel">${names.map((n) => `<option${norm(n) === norm(state.exercise) ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>
-      <p class="note">${max ? `En yüksek: ${fmtNum(max)} kg · ` : ''}${rows.length} kayıt</p>
-      <ul class="list" style="margin-top:6px">${sorted.slice(0, 30).map(({ x }) => `
+      <p class="note">${max ? `En yüksek: ${fmtNum(max)} kg · ` : ''}${sessions.length} antrenman</p>
+      <ul class="list" style="margin-top:6px">${sessions.slice(0, 30).map((x) => `
         <li><button type="button" class="row" data-action="goto-day" data-date="${x.date}">
-          <span class="main">${workoutText(x)}</span><span class="sub">${fmtDate(x.date)}</span>${CHEV}</button></li>`).join('')}</ul>`;
+          <span class="main"><span class="sets">${setsText(x.sets)}</span><span class="r">${setsSummary(x.sets)}</span></span>
+          <span class="sub">${fmtDate(x.date)}</span>${CHEV}</button></li>`).join('')}</ul>`;
   }
 
   /* Kardiyo geçmişi */
@@ -557,7 +597,7 @@ async function readImport(file) {
 
 function openSheet(kind, id, preset) {
   const editing = id != null;
-  sheetCtx = { kind, id: editing ? id : null, autofill: false };
+  sheetCtx = { kind, id: editing ? id : null, existing: false, dirty: false };
   let title;
   let body;
 
@@ -566,21 +606,20 @@ function openSheet(kind, id, preset) {
     body = `
       <div class="card">
         <label class="lbl" for="f-kg">Kilo</label>
-        <div class="unit"><input id="f-kg" name="kg" type="text" inputmode="decimal" autocomplete="off" value="${fmtNum(db.weights[state.date])}"><span>kg</span></div>
+        <div class="unit"><input id="f-kg" name="kg" type="text" inputmode="decimal" autocomplete="off" value="${inputNum(db.weights[state.date])}"><span>kg</span></div>
       </div>`;
   } else if (kind === 'workout') {
-    const x = editing ? db.workouts.find((w) => w.id === id) : null;
-    title = editing ? 'Hareketi düzenle' : 'Hareket ekle';
-    const current = x ? x.exercise : preset || '';
+    title = 'Hareket ekle';
+    const current = preset || '';
     const options = !current || EXERCISES.some((n) => norm(n) === norm(current)) ? EXERCISES : [...EXERCISES, current];
     body = `
       <div class="card">
         <div class="lbl" id="pick-lbl">Hareket</div>
-        <input type="hidden" id="f-name" name="name" value="${esc(current)}">
+        <input type="hidden" id="f-name" name="name" value="">
         <div class="picked" id="picked" hidden>
           <span class="badge" id="picked-badge" aria-hidden="true"></span>
           <span class="picked-name" id="picked-name"></span>
-          <button type="button" class="linkbtn" data-action="repick">Değiştir</button>
+          <button type="button" class="linkbtn" id="repick" data-action="repick">Değiştir</button>
         </div>
         <div class="picker" id="picker" role="group" aria-labelledby="pick-lbl">
           ${options.map((n) => `<button type="button" class="pick" data-action="pick" data-name="${esc(n)}">${esc(n)}</button>`).join('')}
@@ -588,12 +627,10 @@ function openSheet(kind, id, preset) {
         <p class="note" id="hint" hidden></p>
       </div>
       <div class="card" id="fields" hidden>
-        <div class="cols c3">
-          <div><label class="lbl" for="f-kg">Kilo (kg)</label><input id="f-kg" name="weight" type="text" inputmode="decimal" autocomplete="off" placeholder="60" value="${x && x.weight ? fmtNum(x.weight) : ''}"></div>
-          <div><label class="lbl" for="f-sets">Set</label><input id="f-sets" name="sets" type="text" inputmode="numeric" autocomplete="off" placeholder="3" value="${x ? x.sets : ''}"></div>
-          <div><label class="lbl" for="f-reps">Tekrar</label><input id="f-reps" name="reps" type="text" inputmode="numeric" autocomplete="off" placeholder="10" value="${x ? x.reps : ''}"></div>
-        </div>
-        <p class="note">Ağırlıksız yaptıysan kiloyu boş bırak.</p>
+        <div class="set-edit set-head" aria-hidden="true"><span></span><span>Kilo (kg)</span><span></span><span>Tekrar</span><span></span></div>
+        <div id="sets"></div>
+        <button type="button" class="btn block" data-action="add-set">+ Set ekle</button>
+        <p class="note">Her seti ayrı satıra yaz. Ağırlıksız yaptıysan kiloyu boş bırak.</p>
       </div>`;
   } else {
     const x = editing ? db.cardio.find((c) => c.id === id) : null;
@@ -607,8 +644,8 @@ function openSheet(kind, id, preset) {
       </div>
       <div class="card">
         <div class="cols c2">
-          <div><label class="lbl" for="f-min">Süre (dk)</label><input id="f-min" name="minutes" type="text" inputmode="decimal" autocomplete="off" placeholder="30" value="${x ? fmtNum(x.minutes) : ''}"></div>
-          <div><label class="lbl" for="f-lvl">Zorluk</label><input id="f-lvl" name="level" type="text" inputmode="decimal" autocomplete="off" placeholder="İsteğe bağlı" value="${x && x.level != null ? fmtNum(x.level) : ''}"></div>
+          <div><label class="lbl" for="f-min">Süre (dk)</label><input id="f-min" name="minutes" type="text" inputmode="decimal" autocomplete="off" placeholder="30" value="${x ? inputNum(x.minutes) : ''}"></div>
+          <div><label class="lbl" for="f-lvl">Zorluk</label><input id="f-lvl" name="level" type="text" inputmode="decimal" autocomplete="off" placeholder="İsteğe bağlı" value="${x && x.level != null ? inputNum(x.level) : ''}"></div>
         </div>
       </div>`;
   }
@@ -625,6 +662,7 @@ function openSheet(kind, id, preset) {
         ${body}
         <p class="err" id="sheet-err" role="alert" hidden></p>
         ${editing || kind === 'weight' ? '<button type="button" class="btn danger block" data-action="sheet-delete">Bu kaydı sil</button>' : ''}
+        ${kind === 'workout' ? '<button type="button" class="btn danger block" id="sheet-del" data-action="sheet-delete" hidden>Bu hareketi sil</button>' : ''}
       </div>
     </form>`;
   sheet.hidden = false;
@@ -632,16 +670,25 @@ function openSheet(kind, id, preset) {
   document.body.style.overflow = 'hidden';
   setBackgroundInert(true);
   if (kind === 'workout') {
-    const current = $('#f-name').value;
-    if (current) pickExercise(current, !editing);
+    if (preset) pickExercise(preset, false);
     return;
   }
   if (kind === 'cardio') { updateChips(); updateHint(); }
   if (!editing || kind === 'weight') $('input', sheet).focus();
 }
 
-/* Listeden hareket seçilince liste kapanır, kilo/set/tekrar alanları açılır. */
+/* Hareket seçilince liste kapanır ve set satırları açılır. O gün bu hareket zaten girilmişse setleri yüklenir. */
 function pickExercise(name, focus = true) {
+  const typed = sheetCtx.dirty ? readSets().filter((x) => x.w || x.r) : [];
+  const current = db.workouts.filter((x) => x.date === state.date && sameExercise(x, name));
+  const prev = previousSession(name, state.date);
+  const toRow = (x) => ({ w: x.weight ? inputNum(x.weight) : '', r: String(x.reps) });
+  let sets;
+  if (current.length) sets = [...expandSets(current).map(toRow), ...typed];
+  else if (typed.length) sets = typed;
+  else sets = [prev ? toRow(prev.sets[0]) : { w: '', r: '' }];
+
+  sheetCtx.existing = current.length > 0;
   $('#f-name').value = name;
   $('#picked-name').textContent = name;
   $('#picked-badge').textContent = initials(name);
@@ -649,25 +696,59 @@ function pickExercise(name, focus = true) {
   $('#picker').hidden = true;
   $('#fields').hidden = false;
   $('#sheet-err').hidden = true;
-  const inputs = [...$('#fields').querySelectorAll('input')];
-  if (!sheetCtx.id && (sheetCtx.autofill || inputs.every((i) => !i.value))) {
-    const last = lastEntry(db.workouts, 'exercise', name, null);
-    $('#f-kg').value = last && last.weight ? fmtNum(last.weight) : '';
-    $('#f-sets').value = last ? last.sets : '';
-    $('#f-reps').value = last ? last.reps : '';
-    sheetCtx.autofill = Boolean(last);
-  }
-  updateHint();
+  $('#sheet-title').textContent = sheetCtx.existing ? 'Hareketi düzenle' : 'Hareket ekle';
+  $('#sheet-del').hidden = !sheetCtx.existing;
+  $('#repick').hidden = sheetCtx.existing;
+  const hint = $('#hint');
+  hint.hidden = !prev;
+  if (prev) hint.textContent = `Önceki antrenman (${fmtDate(prev.date)}): ${setsText(prev.sets)}`;
+  renderSets(sets);
   if (focus) {
-    const target = inputs.find((i) => !i.value) || inputs[0];
-    target.focus();
-    target.select();
+    const input = $('#sets input');
+    input.focus();
+    input.select();
   }
 }
 
 function repick() {
   $('#picked').hidden = true;
   $('#picker').hidden = false;
+}
+
+function renderSets(sets) {
+  $('#sets').innerHTML = sets.map((x, i) => `
+    <div class="set-edit">
+      <span class="set-n" aria-hidden="true">${i + 1}</span>
+      <input type="text" inputmode="decimal" autocomplete="off" data-f="w" aria-label="${i + 1}. set kilo" placeholder="kg" value="${esc(x.w)}">
+      <span class="x" aria-hidden="true">×</span>
+      <input type="text" inputmode="numeric" autocomplete="off" data-f="r" aria-label="${i + 1}. set tekrar" placeholder="tekrar" value="${esc(x.r)}">
+      <button type="button" class="mini" data-action="remove-set" data-i="${i}" aria-label="${i + 1}. seti sil"${sets.length < 2 ? ' disabled' : ''}>−</button>
+    </div>`).join('');
+}
+
+function readSets() {
+  return [...document.querySelectorAll('#sets .set-edit')].map((row) => ({
+    w: $('[data-f="w"]', row).value.trim(),
+    r: $('[data-f="r"]', row).value.trim(),
+  }));
+}
+
+/* Yeni set, bir önceki setin değerleriyle dolu gelir. */
+function addSet() {
+  const sets = readSets();
+  sets.push({ ...(sets[sets.length - 1] || { w: '', r: '' }) });
+  sheetCtx.dirty = true;
+  renderSets(sets);
+  const input = $('#sets .set-edit:last-child input');
+  input.focus();
+  input.select();
+}
+
+function removeSet(i) {
+  const sets = readSets();
+  sets.splice(i, 1);
+  sheetCtx.dirty = true;
+  renderSets(sets);
 }
 
 function closeSheet() {
@@ -684,42 +765,29 @@ function setBackgroundInert(on) {
   for (const sel of ['#header', '#view', '#tabbar']) $(sel).inert = on;
 }
 
-function sheetSource() {
-  return sheetCtx.kind === 'workout'
-    ? { list: db.workouts, key: 'exercise', defaults: EXERCISES }
-    : { list: db.cardio, key: 'type', defaults: DEFAULT_CARDIO };
-}
-
 function updateChips() {
-  const { list, key, defaults } = sheetSource();
   const q = norm($('#f-name').value);
-  const names = knownNames(list, key, defaults).filter((n) => norm(n).includes(q) && norm(n) !== q).slice(0, 8);
+  const names = knownNames(db.cardio, 'type', DEFAULT_CARDIO).filter((n) => norm(n).includes(q) && norm(n) !== q).slice(0, 8);
   $('#chips').innerHTML = names
     .map((n) => `<button type="button" class="chip" data-action="fill" data-name="${esc(n)}">${esc(n)}</button>`).join('');
 }
 
 function updateHint() {
-  const { list, key } = sheetSource();
-  const last = lastEntry(list, key, $('#f-name').value, sheetCtx.id);
+  const last = lastEntry(db.cardio, 'type', $('#f-name').value, sheetCtx.id);
   const hint = $('#hint');
   hint.hidden = !last;
-  if (last) hint.textContent = `Son sefer: ${sheetCtx.kind === 'workout' ? workoutText(last) : cardioText(last)} (${fmtDate(last.date)})`;
+  if (last) hint.textContent = `Son sefer: ${cardioText(last)} (${fmtDate(last.date)})`;
 }
 
+/* Kardiyo türü önerisine dokununca adı doldurur, boşsa son değerleri getirir. */
 function fillName(name) {
-  const sheet = $('#sheet');
   $('#f-name').value = name;
-  const rest = [...sheet.querySelectorAll('.cols input')];
+  const rest = [$('#f-min'), $('#f-lvl')];
   if (!sheetCtx.id && rest.every((i) => !i.value)) {
-    const { list, key } = sheetSource();
-    const last = lastEntry(list, key, name, null);
-    if (last && sheetCtx.kind === 'workout') {
-      $('#f-kg').value = last.weight ? fmtNum(last.weight) : '';
-      $('#f-sets').value = last.sets;
-      $('#f-reps').value = last.reps;
-    } else if (last) {
-      $('#f-min').value = fmtNum(last.minutes);
-      $('#f-lvl').value = last.level != null ? fmtNum(last.level) : '';
+    const last = lastEntry(db.cardio, 'type', name, null);
+    if (last) {
+      $('#f-min').value = inputNum(last.minutes);
+      $('#f-lvl').value = last.level != null ? inputNum(last.level) : '';
     }
   }
   updateChips();
@@ -757,19 +825,38 @@ function submitSheet(form) {
     db.weights[state.date] = kg;
   } else if (kind === 'workout') {
     const name = f.name.value.trim();
-    const weight = f.weight.value.trim() === '' ? null : parseNum(f.weight.value);
-    const sets = parseNum(f.sets.value);
-    const reps = parseNum(f.reps.value);
     if (!name) return fail(err, 'Önce listeden bir hareket seç.');
-    if (weight !== null && !(weight >= 0 && weight <= 1000)) return fail(err, 'Kilo 0 ile 1000 arasında bir sayı olmalı. Örn. 62,5', f.weight);
-    if (!(Number.isInteger(sets) && sets >= 1 && sets <= 99)) return fail(err, 'Set sayısını 1 ile 99 arasında tam sayı olarak gir.', f.sets);
-    if (!(Number.isInteger(reps) && reps >= 1 && reps <= 999)) return fail(err, 'Tekrar sayısını 1 ile 999 arasında tam sayı olarak gir.', f.reps);
-    const known = lastEntry(db.workouts, 'exercise', name, id);
-    const rec = { exercise: known ? known.exercise : name, weight: weight || null, sets, reps };
-    const old = id ? db.workouts.find((x) => x.id === id) : null;
-    if (old) Object.assign(old, rec);
-    else db.workouts.push({ id: uid(), date: state.date, ...rec });
-    state.exercise = rec.exercise;
+    const parsed = [];
+    const rowEls = [...document.querySelectorAll('#sets .set-edit')];
+    for (let i = 0; i < rowEls.length; i++) {
+      const wEl = $('[data-f="w"]', rowEls[i]);
+      const rEl = $('[data-f="r"]', rowEls[i]);
+      const w = wEl.value.trim();
+      const r = rEl.value.trim();
+      if (!w && !r) continue;
+      const weight = w === '' ? null : parseNum(w);
+      const reps = parseNum(r);
+      if (weight !== null && !(weight >= 0 && weight <= 1000)) return fail(err, `${i + 1}. sette kilo 0 ile 1000 arasında bir sayı olmalı. Örn. 17,5`, wEl);
+      if (!(Number.isInteger(reps) && reps >= 1 && reps <= 999)) return fail(err, `${i + 1}. sette tekrar sayısını 1 ile 999 arasında tam sayı olarak gir.`, rEl);
+      parsed.push({ weight: weight || null, reps });
+    }
+    if (!parsed.length) return fail(err, 'En az bir set gir: kilo ve tekrar.', $('#sets input'));
+    const known = lastEntry(db.workouts, 'exercise', name, null);
+    const exercise = known ? known.exercise : name;
+    /* Art arda aynı olan setler tek satırda saklanır (ör. 2 set 20 kg × 6). */
+    const rows = [];
+    for (const x of parsed) {
+      const last = rows[rows.length - 1];
+      if (last && last.weight === x.weight && last.reps === x.reps) last.sets += 1;
+      else rows.push({ id: uid(), date: state.date, exercise, weight: x.weight, sets: 1, reps: x.reps });
+    }
+    /* O günün bu harekete ait eski satırları yenileriyle, aynı sırada değiştirilir. */
+    const mine = (x) => x.date === state.date && sameExercise(x, name);
+    const at = db.workouts.findIndex(mine);
+    const rest = db.workouts.filter((x) => !mine(x));
+    rest.splice(at === -1 ? rest.length : at, 0, ...rows);
+    db.workouts = rest;
+    state.exercise = exercise;
   } else {
     const name = f.name.value.trim();
     const minutes = parseNum(f.minutes.value);
@@ -793,7 +880,10 @@ function submitSheet(form) {
 function deleteFromSheet() {
   const { kind, id } = sheetCtx;
   if (kind === 'weight') delete db.weights[state.date];
-  else if (kind === 'workout') db.workouts = db.workouts.filter((x) => x.id !== id);
+  else if (kind === 'workout') {
+    const name = $('#f-name').value;
+    db.workouts = db.workouts.filter((x) => !(x.date === state.date && sameExercise(x, name)));
+  }
   else db.cardio = db.cardio.filter((x) => x.id !== id);
   commit();
   closeSheet();
@@ -804,11 +894,12 @@ function deleteFromSheet() {
 function armed(btn, label) {
   if (btn.classList.contains('armed')) return true;
   btn.classList.add('armed');
+  btn.dataset.label = btn.textContent;
   btn.textContent = label;
   setTimeout(() => {
     if (!btn.isConnected) return;
     btn.classList.remove('armed');
-    btn.textContent = btn.dataset.action === 'wipe' ? 'Tüm verileri sil' : 'Bu kaydı sil';
+    btn.textContent = btn.dataset.label;
   }, 4000);
   return false;
 }
@@ -822,10 +913,12 @@ const actions = {
   'today': () => { state.date = today(); render(); },
   'goto-day': (b) => { state.date = b.dataset.date; state.tab = 'gunluk'; render(); window.scrollTo(0, 0); },
   'edit-weight': () => openSheet('weight'),
-  'add-workout': (b) => openSheet('workout', null, b.dataset.name),
+  'add-workout': () => openSheet('workout'),
+  'add-set': addSet,
+  'remove-set': (b) => removeSet(Number(b.dataset.i)),
   'pick': (b) => pickExercise(b.dataset.name),
   'repick': repick,
-  'edit-workout': (b) => openSheet('workout', b.dataset.id),
+  'edit-workout': (b) => openSheet('workout', null, b.dataset.name),
   'add-cardio': () => openSheet('cardio'),
   'edit-cardio': (b) => openSheet('cardio', b.dataset.id),
   'sheet-cancel': closeSheet,
@@ -882,7 +975,7 @@ document.addEventListener('submit', (e) => {
 document.addEventListener('input', (e) => {
   if (!sheetCtx) return;
   if (e.target.id === 'f-name') { updateChips(); updateHint(); }
-  else if (sheetCtx.kind === 'workout') sheetCtx.autofill = false;
+  else if (sheetCtx.kind === 'workout') sheetCtx.dirty = true;
 });
 
 document.addEventListener('change', (e) => {
